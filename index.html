@@ -34,9 +34,16 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1
 .card{background:#0e2540;border:1px solid #23415f;border-radius:16px;padding:14px;max-height:100%;overflow:auto}
 .ov h2{margin:0 0 10px;font-size:19px}
 .ov input{width:100%;padding:12px;border-radius:10px;border:1px solid #2c4b6c;background:#08182b;color:var(--txt);font-size:16px}
-#list{margin-top:8px;overflow:auto;flex:1}
-#list div{padding:11px 6px;border-bottom:1px solid #1c3654}
-#list div small{color:var(--mut)}
+#list,#tList{margin-top:8px;overflow:auto;flex:1}
+#list div,#tList div{padding:11px 6px;border-bottom:1px solid #1c3654}
+#list div small,#tList div small{color:var(--mut)}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab{flex:1;padding:10px;border-radius:10px;border:1px solid #2c4b6c;background:none;color:var(--mut);font-size:15px}
+.tab.on{background:#13304f;color:var(--txt);border-color:#4fd8ff}
+#bTrack.on{border-color:#4fd8ff;color:#4fd8ff}
+.warn{color:#ffb4a0}.mut{color:var(--mut)}
+#tMsg p{margin:8px 0 0;font-size:14px}
+.ov h2 small{font-size:13px;font-weight:400;color:var(--mut)}
 .btn{display:block;width:100%;margin-top:8px;padding:12px;border-radius:10px;border:1px solid #2c4b6c;background:#13304f;color:var(--txt);font-size:15px;text-align:left}
 .btn.x{background:none;text-align:center;color:var(--mut)}
 .card p,.card li{color:#c9d8e8;font-size:14px}
@@ -52,6 +59,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1
   <button class="b" id="bIn">+</button>
   <button class="b" id="bOut">−</button>
   <button class="b" id="bDest" title="Destino">⚑</button>
+  <button class="b" id="bTrack" title="Seguir um voo (online)">📡</button>
   <button class="b" id="bMenu" title="Menu">☰</button>
 </div>
 <div id="panel">
@@ -59,7 +67,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1
   <div class="s"><span>Altitude</span><b id="vAlt">–</b><i id="vAlt2"></i></div>
   <div class="s"><span>Rumo</span><b id="vHdg">–</b><i id="vHdg2"></i></div>
   <div class="s" style="grid-column:span 2"><span>Posição</span><b id="vPos" style="font-size:16px">–</b></div>
-  <div class="s"><span>Precisão</span><b id="vAcc" style="font-size:16px">–</b></div>
+  <div class="s"><span id="lAcc">Precisão</span><b id="vAcc" style="font-size:16px">–</b></div>
   <div id="destrow"></div>
 </div>
 
@@ -69,6 +77,17 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1
   <div id="list"></div>
   <button class="btn" id="dCenter">⌖ Usar o centro do mapa como destino</button>
   <button class="btn" id="dClear">✕ Remover destino</button>
+  <button class="btn x" data-close>Fechar</button>
+</div></div>
+
+<div class="ov" id="ovTrack"><div class="card" style="display:flex;flex-direction:column;flex:1">
+  <h2>Seguir um voo <small>· precisa de internet</small></h2>
+  <div class="tabs"><button class="tab on" data-tab="num">N.º de voo</button><button class="tab" data-tab="rota">Rota</button></div>
+  <div id="tNum"><input id="fq" placeholder="Ex.: TP1234, LG3801, TAP1234" autocapitalize="characters" autocomplete="off"><button class="btn" id="fGo">🔎 Procurar voo</button></div>
+  <div id="tRota" style="display:none"><input id="ro" placeholder="De: LUX ou Luxemburgo" autocomplete="off"><input id="rd" placeholder="Para: LIS ou Lisboa" autocomplete="off" style="margin-top:6px"><button class="btn" id="rGo">🔎 Procurar aviões nesta rota</button></div>
+  <div id="tMsg"></div>
+  <div id="tList"></div>
+  <button class="btn" id="tStop" style="display:none">✕ Deixar de seguir (voltar ao meu GPS)</button>
   <button class="btn x" data-close>Fechar</button>
 </div></div>
 
@@ -93,6 +112,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1
     <li>Escolhe o destino em ⚑ para veres distância e hora prevista de chegada.</li>
     <li>O mapa mostra países, fronteiras e cidades principais. Não tem ruas (não servem de nada a 10 000 m).</li>
     <li>O trajeto fica gravado no telemóvel mesmo que feches a app.</li>
+    <li><b>📡 Seguir um voo</b> (só com internet): procura um avião pelo número do voo ou pela rota e mostra-o em tempo real. Dados ADS-B abertos (adsb.fi, airplanes.live, adsb.lol). Sobre o oceano pode não haver sinal.</li>
   </ul>
   <button class="btn x" data-close>Fechar</button>
 </div></div>

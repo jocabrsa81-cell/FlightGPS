@@ -62,6 +62,7 @@ let countries = [];
 let curCountry = null;
 let demo = null, demoTrack = [];
 let watchId = null, firstWait = Date.now();
+let mode = 'gps', trk = null, trkCountry = null, trkTimer = null, airports = null;
 
 // ---------- canvas ----------
 const cv=$('map'), ctx=cv.getContext('2d');
@@ -98,7 +99,8 @@ function pip(c,x,y){
     if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins;}}
   return ins;
 }
-function updateCountry(){const x=mx(fix.lon),y=my(fix.lat);curCountry=null;for(const c of countries)if(pip(c,x,y)||pip(c,x+1,y)||pip(c,x-1,y)){curCountry=c;break;}}
+function countryAt(lat,lon){const x=mx(lon),y=my(lat);for(const c of countries)if(pip(c,x,y)||pip(c,x+1,y)||pip(c,x-1,y))return c;return null;}
+function updateCountry(){curCountry=countryAt(fix.lat,fix.lon);}
 
 // ---------- desenho ----------
 const sxp=(x,k)=>(x+k-view.x)*view.s+W/2, syp=y=>(y-view.y)*view.s+H/2;
@@ -127,7 +129,8 @@ function draw(){
   // terra
   ctx.beginPath();for(const k of offs)for(const c of countries)pathCountry(c,k);
   ctx.fillStyle='#24384d';ctx.fill('evenodd');
-  if(curCountry){ctx.beginPath();for(const k of offs)pathCountry(curCountry,k);ctx.fillStyle='#31506e';ctx.fill('evenodd');}
+  const hl=mode==='track'?trkCountry:curCountry;
+  if(hl){ctx.beginPath();for(const k of offs)pathCountry(hl,k);ctx.fillStyle='#31506e';ctx.fill('evenodd');}
   ctx.beginPath();for(const k of offs)for(const c of countries)pathCountry(c,k);
   ctx.strokeStyle='rgba(200,220,240,.45)';ctx.lineWidth=view.s>20000?1.2:0.7;ctx.stroke();
   // nomes de países
@@ -144,7 +147,8 @@ function draw(){
   // cidades
   drawCities(offs);
   // avião
-  if(fix){for(const k of offs)drawPlane(sxp(mx(fix.lon),k),syp(my(fix.lat)),fix.hdg);}
+  if(mode==='track'&&trk)drawTracked(offs);
+  if(fix){for(const k of offs)drawPlane(sxp(mx(fix.lon),k),syp(my(fix.lat)),fix.hdg,fix.hdg==null?'#9fb3c8':'#ffb020',fix.acc,fix.lat,mode==='track'?0.7:1);}
   // escala
   drawScale();
 }
@@ -166,14 +170,14 @@ function drawCities(offs){
       ctx.fillStyle=r===1?'#fff':'#cfe0f2';ctx.beginPath();ctx.arc(x,y,r===1?3.2:2.4,0,7);ctx.fill();
       ctx.lineWidth=3;ctx.strokeStyle='rgba(8,24,43,.85)';ctx.strokeText(c[0],x+6,y+4);ctx.fillText(c[0],x+6,y+4);}}
 }
-function drawPlane(x,y,h){
-  if(fix.acc){const rpx=fix.acc/(EQ*Math.cos(fix.lat*D2R))*view.s;if(rpx>12){ctx.fillStyle='rgba(61,220,132,.12)';ctx.strokeStyle='rgba(61,220,132,.5)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,rpx,0,7);ctx.fill();ctx.stroke();}}
+function drawPlane(x,y,h,col,acc,lat,sc=1){
+  if(acc){const rpx=acc/(EQ*Math.cos(lat*D2R))*view.s;if(rpx>12){ctx.fillStyle='rgba(61,220,132,.12)';ctx.strokeStyle='rgba(61,220,132,.5)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,rpx,0,7);ctx.fill();ctx.stroke();}}
   ctx.save();ctx.translate(x,y);ctx.rotate(((h??0))*D2R);
-  const s=1.15;ctx.scale(s,s);
+  const s=1.15*sc;ctx.scale(s,s);
   ctx.beginPath();
   ctx.moveTo(0,-16);ctx.lineTo(2.2,-11);ctx.lineTo(2.2,-4);ctx.lineTo(15,3);ctx.lineTo(15,6);ctx.lineTo(2.2,2.5);ctx.lineTo(1.6,10);ctx.lineTo(6,13.5);ctx.lineTo(6,15.5);ctx.lineTo(0,14);
   ctx.lineTo(-6,15.5);ctx.lineTo(-6,13.5);ctx.lineTo(-1.6,10);ctx.lineTo(-2.2,2.5);ctx.lineTo(-15,6);ctx.lineTo(-15,3);ctx.lineTo(-2.2,-4);ctx.lineTo(-2.2,-11);ctx.closePath();
-  ctx.fillStyle=h==null?'#9fb3c8':'#ffb020';ctx.strokeStyle='#08182b';ctx.lineWidth=1.6;ctx.fill();ctx.stroke();
+  ctx.fillStyle=col;ctx.strokeStyle='#08182b';ctx.lineWidth=1.6;ctx.fill();ctx.stroke();
   ctx.restore();
 }
 function drawScale(){
@@ -188,8 +192,8 @@ function drawScale(){
 
 // ---------- interação ----------
 const ptrs=new Map();let lastTap=0,saveT=0;
-function setFollow(v){follow=v;$('bFollow').classList.toggle('on',v);if(v&&fix)center();}
-function center(){view.x=mx(fix.lon);view.y=my(fix.lat);clampView();dirty=true;}
+function setFollow(v){follow=v;$('bFollow').classList.toggle('on',v);if(v)center();}
+function center(){const p=mode==='track'&&trk?{lat:trk.ac.lat,lon:trk.ac.lon}:fix;if(!p)return;view.x=mx(p.lon);view.y=my(p.lat);clampView();dirty=true;}
 function zoomAt(f,px,py){const wx=view.x+(px-W/2)/view.s,wy=view.y+(py-H/2)/view.s;view.s*=f;clampView();
   if(!follow){view.x=wx-(px-W/2)/view.s;view.y=wy-(py-H/2)/view.s;}clampView();dirty=true;saveView();}
 function saveView(){clearTimeout(saveT);saveT=setTimeout(()=>store.set('view',view),800);}
@@ -207,7 +211,7 @@ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.deltaY<0?1.25:0.8,e.clientX,e.clientY);},{passive:false});
 $('bIn').onclick=()=>zoomAt(2,W/2,H/2);
 $('bOut').onclick=()=>zoomAt(0.5,W/2,H/2);
-$('bFollow').onclick=()=>{setFollow(true);if(!fix)$('status').textContent='Ainda sem posição GPS…';};
+$('bFollow').onclick=()=>{setFollow(true);if(!fix&&mode==='gps')$('status').textContent='Ainda sem posição GPS…';};
 
 // ---------- GPS ----------
 function onPos(p){
@@ -224,11 +228,12 @@ function onPos(p){
     if(c.accuracy==null||c.accuracy<500){track.push([+fix.lat.toFixed(5),+fix.lon.toFixed(5),t,fix.alt==null?null:Math.round(fix.alt)]);
       if(track.length>8000)track=track.filter((_,i)=>i%2===0);store.set('track',track);}}
   updateCountry();
-  if(follow)center();
-  setStatus('ok',(demo?'DEMO · ':'')+'GPS ativo · '+new Date(t).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+  if(follow&&mode==='gps')center();
+  if(mode==='gps')setStatus('ok',(demo?'DEMO · ':'')+'GPS ativo · '+new Date(t).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
   render();dirty=true;
 }
 function onErr(e){
+  if(mode!=='gps')return;
   if(e.code===1)setStatus('bad','Sem permissão de localização. Ativa-a nas definições do browser.');
   else setStatus('wait','À procura de sinal GPS… encosta o telemóvel à janela.');
 }
@@ -239,14 +244,16 @@ function startGPS(){
   watchId=navigator.geolocation.watchPosition(p=>{if(!demo)onPos(p);},e=>{if(!demo)onErr(e);},{enableHighAccuracy:true,maximumAge:0});
 }
 setInterval(()=>{ // aviso se o sinal se perder
-  if(demo)return;
+  if(demo||mode!=='gps')return;
   if(!fix){const m=Math.floor((Date.now()-firstWait)/60000);if(m>=1)setStatus('wait',`À procura de sinal GPS… ${m} min. Encosta o telemóvel à janela.`);}
   else if(Date.now()-fix.t>30000)setStatus('wait','Sinal GPS perdido há '+fmtDur((Date.now()-fix.t)/1000)+' — última posição mostrada.');
 },5000);
 
 // ---------- painel ----------
 function render(){
-  if(!fix)return;
+  if(mode==='track'&&trk){renderTrack();return;}
+  $('lAcc').textContent='Precisão';
+  if(!fix){$('where').textContent='';$('destrow').style.display='none';return;}
   const av=units==='aviation';
   if(fix.spd!=null){const kmh=fix.spd*3.6,kt=fix.spd*1.94384;$('vSpd').textContent=av?Math.round(kt)+' kt':Math.round(kmh)+' km/h';$('vSpd2').textContent=av?Math.round(kmh)+' km/h':Math.round(kt)+' nós';}
   else{$('vSpd').textContent='–';$('vSpd2').textContent='';}
@@ -319,6 +326,211 @@ $('mDemo').onclick=()=>{
 let deferred=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;$('mInstall').style.display='block';});
 $('mInstall').onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice;deferred=null;$('mInstall').style.display='none';};
+
+// ---------- SEGUIR UM VOO (online, dados ADS-B abertos) ----------
+const AIRLINES={TP:'TAP',LG:'LGL',FR:'RYR',RK:'RUK',U2:'EZY',EC:'EJU',DS:'EZS',W6:'WZZ',W4:'WMT',W9:'WUK',LH:'DLH',LX:'SWR',OS:'AUA',SN:'BEL',AF:'AFR',KL:'KLM',BA:'BAW',IB:'IBE',VY:'VLG',UX:'AEA',I2:'IBS',NT:'IBB',HV:'TRA',TO:'TVF',EW:'EWG',DE:'CFG',X3:'TUI',BY:'TOM',OR:'TFL',TB:'JAF',SK:'SAS',DY:'NOZ',D8:'NSZ',AY:'FIN',EI:'EIN',AZ:'ITY',LO:'LOT',OK:'CSA',RO:'ROT',A3:'AEE',OA:'OAL',TK:'THY',PC:'PGT',XQ:'SXS',EK:'UAE',QR:'QTR',EY:'ETD',SV:'SVA',MS:'MSR',AT:'RAM',ET:'ETH',KQ:'KQA',SA:'SAA',DL:'DAL',AA:'AAL',UA:'UAL',B6:'JBU',WN:'SWA',AS:'ASA',AC:'ACA',WS:'WJA',TS:'TSC',AM:'AMX',LA:'LAN',JJ:'TAM',G3:'GLO',AD:'AZU',AV:'AVA',CM:'CMP',SQ:'SIA',CX:'CPA',QF:'QFA',NH:'ANA',JL:'JAL',KE:'KAL',OZ:'AAR',CA:'CCA',MU:'CES',CZ:'CSN',AI:'AIC','6E':'IGO',TG:'THA',MH:'MAS',GA:'GIA',PR:'PAL',VN:'HVN',NZ:'ANZ',S4:'RZO',SP:'SAT',NI:'PGA',WK:'EDW','2L':'OAW',BT:'BTI',FB:'LZB',JU:'ASL',OU:'CTN',LS:'EXS',EN:'DLA',V7:'VOE',PS:'AUI',KC:'KZR',HY:'UZB',J2:'AHY',LY:'ELY',RJ:'RJA',ME:'MEA',GF:'GFA',WY:'OMA',KU:'KAC',FZ:'FDB',G9:'ABY',XY:'KNE',CV:'CLX',CL:'CLH','4Y':'OCN',BJ:'LBT',NO:'NOS',PU:'PUE',YW:'ANE',YM:'MGX'};
+const PROV=[
+  {n:'adsb.fi',b:'https://opendata.adsb.fi/api/v2/',pt:(a,o,r)=>`lat/${a}/lon/${o}/dist/${r}`},
+  {n:'airplanes.live',b:'https://api.airplanes.live/v2/',pt:(a,o,r)=>`point/${a}/${o}/${r}`},
+  {n:'adsb.lol',b:'https://api.adsb.lol/v2/',pt:(a,o,r)=>`point/${a}/${o}/${r}`}
+];
+let provIx=0;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function getJSON(url,opt={}){
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),12000);
+  try{const r=await fetch(url,{...opt,signal:ac.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}return await r.json();}
+  finally{clearTimeout(t);}
+}
+async function adsb(pathFn){ // tenta os 3 serviços, alternando para não gastar a quota de um só
+  let last;
+  for(let i=0;i<PROV.length;i++){const k=(provIx+i)%PROV.length,p=PROV[k];
+    try{const j=await getJSON(p.b+pathFn(p));provIx=(k+1)%PROV.length;j._src=p.n;return j;}catch(e){last=e;}}
+  throw last||new Error('sem resposta');
+}
+const acList=j=>(j.ac||j.aircraft||[]).filter(a=>a.lat!=null&&a.lon!=null);
+const csOf=a=>(a.flight||'').trim();
+
+// aeroportos
+let apIata=new Map(),apIcao=new Map();
+async function loadAirports(){
+  if(airports)return;
+  airports=(await (await fetch('airports.json')).json()).map(a=>({iata:a[0],icao:a[1],name:a[2],lat:a[3],lon:a[4]}));
+  for(const a of airports){apIata.set(a.iata,a);apIcao.set(a.icao,a);}
+}
+const apByCode=c=>c&&(apIata.get(c)||apIcao.get(c))||null;
+function findAirport(q){
+  q=q.trim();if(!q)return null;const u=q.toUpperCase();
+  const byCode=apByCode(u);if(byCode&&(u.length===3||u.length===4))return byCode;
+  const n=norm(q);
+  const city=CITIES.find(c=>norm(c[0])===n)||CITIES.find(c=>norm(c[0]).startsWith(n));
+  if(city){let b=null,bd=1e12;for(const a of airports){const d=hav(city[1],city[2],a.lat,a.lon);if(d<bd){bd=d;b=a;}}if(bd<80000)return b;}
+  return airports.find(a=>norm(a.name)===n)||airports.find(a=>norm(a.name).includes(n))||null;
+}
+const apFrom=o=>o&&o.latitude!=null?{iata:o.iata_code,icao:o.icao_code,name:o.municipality||o.name,lat:o.latitude,lon:o.longitude}:null;
+function routeFromSet(r){
+  if(!r)return null;
+  const raw=r.airport_codes||r._airport_codes_iata||'';if(!raw||raw==='unknown')return null;
+  const aps=raw.split('-').map(apByCode);
+  if(aps.length<2||aps.some(a=>!a))return null;
+  return {o:aps[0],d:aps[aps.length-1],all:aps};
+}
+async function routeset(planes){
+  return getJSON('https://api.adsb.lol/api/0/routeset',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({planes:planes.map(a=>({callsign:csOf(a),lat:a.lat,lng:a.lon}))})});
+}
+
+// interface
+function tMsg(h){$('tMsg').innerHTML=h;}
+function tList(items){$('tList').innerHTML=items.join('');}
+function openTrack(){
+  $('tStop').style.display=trk?'block':'none';
+  if(!navigator.onLine)tMsg('<p class="warn">Estás sem internet. Este modo só funciona online.</p>');else tMsg('');
+  openOv('ovTrack');
+}
+$('bTrack').onclick=openTrack;
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+  $('tNum').style.display=b.dataset.tab==='num'?'block':'none';$('tRota').style.display=b.dataset.tab==='rota'?'block':'none';
+  tMsg('');tList([]);});
+$('fGo').onclick=()=>searchFlight($('fq').value);
+$('fq').onkeydown=e=>{if(e.key==='Enter')searchFlight($('fq').value);};
+$('rGo').onclick=()=>searchRoute($('ro').value,$('rd').value);
+$('tStop').onclick=stopTrack;
+let found=[];
+$('tList').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;const f=found[+d.dataset.i];startTrack(f.a,f.route,csOf(f.a));};
+
+async function searchFlight(raw){
+  const q=raw.toUpperCase().replace(/[\s-]/g,'');if(!q)return;
+  tList([]);tMsg('A procurar <b>'+esc(q)+'</b>…');
+  try{await loadAirports();}catch(e){}
+  const cands=[];let route=null;
+  const add=c=>{if(c&&!cands.includes(c))cands.push(c);};
+  const m=q.match(/^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/);
+  if(m&&AIRLINES[m[1]])add(AIRLINES[m[1]]+m[2].replace(/^0+(?=\d)/,''));
+  try{const j=await getJSON('https://api.adsbdb.com/v0/callsign/'+q);const fr=j.response&&j.response.flightroute;
+    if(fr){add(fr.callsign_icao);add(fr.callsign);const o=apFrom(fr.origin),d=apFrom(fr.destination);if(o&&d)route={o,d,all:[o,d]};}}catch(e){}
+  add(q);
+  let err=null;
+  for(const cs of cands){
+    try{const j=await adsb(()=> 'callsign/'+cs);const list=acList(j);
+      if(list.length){const a=list.sort((x,y)=>(x.seen_pos||0)-(y.seen_pos||0))[0];startTrack(a,route,q);return;}}
+    catch(e){err=e;}
+  }
+  if(err&&!navigator.onLine)tMsg('<p class="warn">Sem internet.</p>');
+  else if(err&&cands.length&&err.name!=='AbortError'&&!err.status)tMsg('<p class="warn">Não consegui ligar aos serviços de dados de voo. Verifica a internet e tenta outra vez.</p>');
+  else tMsg(`<p>Não encontrei <b>${esc(q)}</b> no ar neste momento${cands.length>1?` (procurei: ${cands.map(esc).join(', ')})`:''}.</p>
+    <p class="mut">Ainda não descolou, já aterrou, ou a companhia usa um indicativo diferente do número do voo (acontece com a Ryanair, por exemplo). Experimenta o separador <b>Rota</b>.</p>`);
+}
+
+async function searchRoute(oq,dq){
+  tList([]);
+  try{await loadAirports();}catch(e){tMsg('<p class="warn">Não consegui carregar a lista de aeroportos.</p>');return;}
+  const o=findAirport(oq),d=findAirport(dq);
+  if(!o||!d){tMsg('<p class="warn">Não encontrei '+(!o?'o aeroporto de partida':'o aeroporto de chegada')+'. Usa o código (ex.: LUX, LIS, OPO) ou o nome da cidade.</p>');return;}
+  const nm=hav(o.lat,o.lon,d.lat,d.lon)/1852,n=Math.max(1,Math.min(10,Math.ceil(nm/380)));
+  const pts=gc(o.lat,o.lon,d.lat,d.lon,n),seen=new Map();
+  for(let i=0;i<pts.length;i++){
+    tMsg(`A varrer a rota <b>${o.iata} → ${d.iata}</b>… ${i+1}/${pts.length}`);
+    try{const j=await adsb(p=>p.pt(pts[i][0].toFixed(3),pts[i][1].toFixed(3),250));
+      for(const a of acList(j))if(csOf(a)&&a.alt_baro!=='ground')seen.set(a.hex,a);}catch(e){}
+    await sleep(400);
+  }
+  if(!seen.size){tMsg('<p class="warn">Não recebi dados de aviões nesta zona. Pode ser falta de internet ou de cobertura.</p>');return;}
+  const planes=[...seen.values()];found=[];
+  const near=(ap,x)=>hav(ap.lat,ap.lon,x.lat,x.lon)<60000;
+  let routesOk=false;
+  for(let i=0;i<planes.length;i+=100){
+    try{const res=await routeset(planes.slice(i,i+100));routesOk=true;
+      for(const r of (Array.isArray(res)?res:[])){const rt=routeFromSet(r);if(!rt)continue;
+        const io=rt.all.findIndex(x=>near(o,x)),id=rt.all.map(x=>near(d,x)).lastIndexOf(true);
+        if(io>=0&&id>io){const a=planes.find(p=>csOf(p)===(r.callsign||'').trim());if(a)found.push({a,route:{o,d,all:[o,d]},sure:true});}}}
+    catch(e){}
+  }
+  if(!routesOk){ // sem base de rotas: aviões perto da linha e a apontar para o destino
+    for(const a of planes){const xt=Math.abs(xtrack(o,d,a)),b=brg(a.lat,a.lon,d.lat,d.lon),diff=Math.abs(((a.track??b)-b+540)%360-180);
+      if(xt<60000&&diff<25)found.push({a,route:{o,d,all:[o,d]},sure:false});}
+  }
+  found.sort((x,y)=>hav(x.a.lat,x.a.lon,d.lat,d.lon)-hav(y.a.lat,y.a.lon,d.lat,d.lon));
+  if(!found.length){tMsg(`<p>Nenhum avião em voo agora de <b>${esc(apName(o))} (${o.iata})</b> para <b>${esc(apName(d))} (${d.iata})</b>.</p><p class="mut">Vi ${planes.length} aviões ao longo da rota, mas nenhum com este trajeto.</p>`);return;}
+  tMsg(`<p>${found.length} voo(s) de <b>${o.iata}</b> para <b>${d.iata}</b> no ar agora${routesOk?'':' <span class="mut">(estimativa: base de rotas indisponível)</span>'}. Toca para seguir:</p>`);
+  tList(found.map((f,i)=>{const a=f.a,km=Math.round(hav(a.lat,a.lon,d.lat,d.lon)/1000),alt=typeof a.alt_baro==='number'?Math.round(a.alt_baro*0.3048).toLocaleString('pt-PT')+' m':'';
+    return `<div data-i="${i}"><b>${esc(csOf(a))}</b> <small>${esc(a.t||'')} ${esc(a.r||'')}</small><br><small>faltam ${km} km · ${alt}${f.sure?'':' · provável'}</small></div>`;}));
+}
+function xtrack(o,d,p){ // distância (m) do ponto p à rota ortodrómica o→d
+  const d13=hav(o.lat,o.lon,p.lat,p.lon)/R_E,t13=brg(o.lat,o.lon,p.lat,p.lon)*D2R,t12=brg(o.lat,o.lon,d.lat,d.lon)*D2R;
+  return Math.asin(Math.sin(d13)*Math.sin(t13-t12))*R_E;
+}
+
+function startTrack(a,route,label){
+  trk={hex:a.hex,cs:csOf(a)||label,label,ac:a,t:Date.now()-(a.seen_pos||0)*1000,route,trail:[[a.lat,a.lon]],src:a._src||''};
+  mode='track';$('bTrack').classList.add('on');$('ovTrack').classList.remove('show');
+  setFollow(true);
+  if(view.s<5000)view.s=5000;clampView();
+  setStatus('ok','A seguir '+trk.cs);
+  if(!route)lookupRoute();
+  clearInterval(trkTimer);trkTimer=setInterval(pollTrack,15000);
+  render();dirty=true;
+}
+async function lookupRoute(){
+  if(!trk)return;
+  try{const j=await routeset([trk.ac]);const rt=routeFromSet(Array.isArray(j)?j[0]:null);if(rt&&trk){trk.route=rt;render();dirty=true;}}catch(e){}
+}
+async function pollTrack(){
+  if(!trk||document.hidden)return;
+  const ago=()=>fmtDur((Date.now()-trk.t)/1000);
+  if(!navigator.onLine){setStatus('wait','Sem internet — última posição de há '+ago());render();return;}
+  try{const j=await adsb(()=> 'hex/'+trk.hex);const a=acList(j)[0];
+    if(a){trk.ac=a;trk.t=Date.now()-(a.seen_pos||0)*1000;const l=trk.trail[trk.trail.length-1];
+      if(!l||l[0]!==a.lat||l[1]!==a.lon)trk.trail.push([a.lat,a.lon]);
+      if(follow)center();
+      setStatus('ok',`A seguir ${trk.cs} · ${j._src} · ${new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`);}
+    else setStatus('wait',`${trk.cs} sem sinal há ${ago()} (sobre o oceano, fora de cobertura ou já aterrou)`);
+  }catch(e){setStatus('bad','Erro a obter dados ('+(e.status===429?'limite de pedidos, aguarda':e.message)+')');}
+  render();dirty=true;
+}
+function stopTrack(){
+  clearInterval(trkTimer);trk=null;trkCountry=null;mode='gps';$('bTrack').classList.remove('on');$('ovTrack').classList.remove('show');
+  if(fix){setStatus('ok','GPS ativo');center();}else setStatus('wait','À procura de sinal GPS…');
+  render();dirty=true;
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&trk)pollTrack();});
+addEventListener('online',()=>{if(trk)pollTrack();});
+
+function renderTrack(){
+  const a=trk.ac,av=units==='aviation',r=trk.route;
+  if(a.gs!=null){const kmh=a.gs*1.852;$('vSpd').textContent=av?Math.round(a.gs)+' kt':Math.round(kmh)+' km/h';$('vSpd2').textContent=av?Math.round(kmh)+' km/h':Math.round(a.gs)+' nós';}
+  else{$('vSpd').textContent='–';$('vSpd2').textContent='';}
+  if(a.alt_baro==='ground'){$('vAlt').textContent='No solo';$('vAlt2').textContent='';}
+  else{const ft=typeof a.alt_baro==='number'?a.alt_baro:a.alt_geom;
+    if(ft!=null){const m=ft*0.3048;$('vAlt').textContent=av?(Math.round(ft/10)*10).toLocaleString('pt-PT')+' ft':Math.round(m).toLocaleString('pt-PT')+' m';
+      $('vAlt2').textContent=av?Math.round(m).toLocaleString('pt-PT')+' m':'FL'+String(Math.round(ft/100)).padStart(3,'0');}
+    else{$('vAlt').textContent='–';$('vAlt2').textContent='';}}
+  const h=a.track??a.true_heading;
+  if(h!=null){$('vHdg').textContent=Math.round(h)+'°';$('vHdg2').textContent=card(h);}else{$('vHdg').textContent='–';$('vHdg2').textContent='';}
+  $('vPos').textContent=fmtCoord(a.lat,'N','S')+' '+fmtCoord(a.lon,'E','O');
+  $('lAcc').textContent='Dados de há';
+  $('vAcc').textContent=fmtAge((Date.now()-trk.t)/1000);
+  trkCountry=countryAt(a.lat,a.lon);
+  const title=esc(trk.cs)+(r?` &nbsp;<span style="color:#4fd8ff">${esc(r.o.iata||'')} → ${esc(r.d.iata||'')}</span>`:'');
+  const sub=[a.r,a.t,trkCountry?'sobre '+trkCountry.name:'sobre o mar'].filter(Boolean).map(esc).join(' · ');
+  $('where').innerHTML=`📡 ${title}<small>${sub}</small>`;
+  const dr=$('destrow');
+  if(r){const dd=hav(a.lat,a.lon,r.d.lat,r.d.lon),km=dd/1000;let eta='';
+    if(a.gs>80&&a.alt_baro!=='ground'){const s=dd/(a.gs*0.514444);const at=new Date(Date.now()+s*1000);eta=` · chegada ~<b>${at.toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'})}</b> (em ${fmtDur(s)})`;}
+    dr.style.display='block';dr.innerHTML=`→ ${esc(apName(r.d))}: <b>${av?Math.round(dd/1852)+' NM':Math.round(km)+' km'}</b>${eta}`;}
+  else{dr.style.display='block';dr.innerHTML='<span style="color:var(--mut)">Rota deste voo desconhecida</span>';}
+}
+function apName(ap){let b=null,bd=40000;for(const c of CITIES){const d=hav(ap.lat,ap.lon,c[1],c[2]);if(d<bd){bd=d;b=c[0];}}return b||ap.name;}
+function fmtAge(s){return s<90?Math.round(s)+' s':fmtDur(s);}
+function drawTracked(offs){
+  const r=trk.route,a=trk.ac,C='#4fd8ff';
+  if(r){polyline(gc(r.o.lat,r.o.lon,r.d.lat,r.d.lon,128),offs,'rgba(79,216,255,.5)',2,[6,6]);
+    ctx.font='600 12px system-ui,sans-serif';ctx.textAlign='left';
+    for(const ap of [r.o,r.d])for(const k of offs){const x=sxp(mx(ap.lon),k),y=syp(my(ap.lat));
+      ctx.fillStyle=C;ctx.beginPath();ctx.arc(x,y,5,0,7);ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='rgba(8,24,43,.9)';ctx.strokeText(ap.iata||'',x+7,y-6);ctx.fillText(ap.iata||'',x+7,y-6);}}
+  if(trk.trail.length>1)polyline(trk.trail,offs,C,3,[]);
+  for(const k of offs)drawPlane(sxp(mx(a.lon),k),syp(my(a.lat)),a.track??a.true_heading??0,C,0,a.lat,1.15);
+}
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(!store.get('helped',false)){store.set('helped',true);setTimeout(()=>openOv('ovHelp'),400);}
