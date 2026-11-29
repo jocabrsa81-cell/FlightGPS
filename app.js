@@ -336,15 +336,47 @@ const PROV=[
 ];
 let provIx=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function getJSON(url,opt={}){
-  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),12000);
-  try{const r=await fetch(url,{...opt,signal:ac.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}return await r.json();}
+const proxyUrl=()=>store.get('proxy','');
+async function getJSON(url,opt={},direct=false){
+  const p=proxyUrl(),u=(p&&!direct)?p.replace(/\/?$/,'/')+'?url='+encodeURIComponent(url):url;
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),15000);
+  try{const r=await fetch(u,{...opt,signal:ac.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}return await r.json();}
   finally{clearTimeout(t);}
 }
-async function adsb(pathFn){ // tenta os 3 serviços, alternando para não gastar a quota de um só
-  let last;
-  for(let i=0;i<PROV.length;i++){const k=(provIx+i)%PROV.length,p=PROV[k];
-    try{const j=await getJSON(p.b+pathFn(p));provIx=(k+1)%PROV.length;j._src=p.n;return j;}catch(e){last=e;}}
+// OpenSky: aceita pedidos diretos do browser; o mundo inteiro numa só chamada (guardado 20 s)
+const OSK='https://opensky-network.org/api/states/all';
+let oskCache=null;
+function oskConv(st,time){return {hex:st[0],flight:st[1]||'',lat:st[6],lon:st[5],alt_baro:st[8]?'ground':(st[7]!=null?st[7]*3.28084:null),
+  alt_geom:st[13]!=null?st[13]*3.28084:null,gs:st[9]!=null?st[9]*1.94384:null,track:st[10],seen_pos:st[3]?Math.max(0,time-st[3]):0,r:'',t:'',_country:st[2]};}
+async function oskAll(){
+  if(oskCache&&Date.now()-oskCache.at<20000)return oskCache.list;
+  const j=await getJSON(OSK,{},!proxyUrl());const time=j.time||Date.now()/1000;
+  const list=(j.states||[]).map(st=>oskConv(st,time)).filter(a=>a.lat!=null&&a.lon!=null);
+  oskCache={at:Date.now(),list};return list;
+}
+async function opensky(op,a,b,c){
+  if(op==='cs')return (await oskAll()).filter(x=>csOf(x)===a);
+  if(op==='pt')return (await oskAll()).filter(x=>hav(a,b,x.lat,x.lon)<=c*1852);
+  if(op==='hex'){let url=OSK+'?icao24='+encodeURIComponent(a);
+    if(b!=null){const d=2.5,e=d/Math.max(.2,Math.cos(b*D2R));url+=`&lamin=${(b-d).toFixed(2)}&lamax=${(b+d).toFixed(2)}&lomin=${(c-e).toFixed(2)}&lomax=${(c+e).toFixed(2)}`;}
+    const j=await getJSON(url,{},!proxyUrl());const time=j.time||Date.now()/1000;
+    return (j.states||[]).map(st=>oskConv(st,time)).filter(x=>x.lat!=null);}
+}
+// op: 'cs' (indicativo), 'hex' (hex, lat, lon), 'pt' (lat, lon, raio NM)
+async function query(op,a,b,c){
+  const rot=PROV.map((_,i)=>PROV[(provIx+i)%PROV.length]);
+  const order=proxyUrl()?[...rot,'osk']:['osk',...rot];
+  let last=null,emptyFrom=null;
+  for(const s of order){
+    try{let list,src;
+      if(s==='osk'){list=await opensky(op,a,b,c);src='OpenSky';}
+      else{const path=op==='cs'?'callsign/'+a:op==='hex'?'hex/'+a:s.pt(a.toFixed(3),b.toFixed(3),c);
+        const j=await getJSON(s.b+path);list=acList(j);src=s.n;provIx=(PROV.indexOf(s)+1)%PROV.length;}
+      if(list.length)return {list,src};
+      if(!emptyFrom)emptyFrom=src;
+    }catch(e){last=e;}
+  }
+  if(emptyFrom)return {list:[],src:emptyFrom};
   throw last||new Error('sem resposta');
 }
 const acList=j=>(j.ac||j.aircraft||[]).filter(a=>a.lat!=null&&a.lon!=null);
@@ -396,6 +428,20 @@ $('fGo').onclick=()=>searchFlight($('fq').value);
 $('fq').onkeydown=e=>{if(e.key==='Enter')searchFlight($('fq').value);};
 $('rGo').onclick=()=>searchRoute($('ro').value,$('rd').value);
 $('tStop').onclick=stopTrack;
+$('pxUrl').value=proxyUrl();
+$('pxSave').onclick=()=>{let v=$('pxUrl').value.trim();if(v&&!/^https:\/\//.test(v))v='https://'+v;store.set('proxy',v);$('pxUrl').value=v;oskCache=null;testConn();};
+$('pxTest').onclick=()=>testConn();
+async function testConn(){
+  const out=$('pxOut'),rows=[];const show=()=>out.innerHTML=rows.join('<br>');
+  const tests=[
+    ['OpenSky',()=>getJSON(OSK+'?lamin=49&lomin=5&lamax=50.5&lomax=7',{},!proxyUrl())],
+    ...PROV.map(p=>[p.n,()=>getJSON(p.b+'hex/4d0001')]),
+    ['Rotas (adsbdb)',()=>getJSON('https://api.adsbdb.com/v0/airline/TAP')],
+    ['Rotas (adsb.lol)',()=>getJSON('https://api.adsb.lol/api/0/routeset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"planes":[]}'})]];
+  rows.push(proxyUrl()?'Via servidor: '+esc(proxyUrl()):'Ligação direta (sem servidor)');show();
+  for(const [n,f] of tests){rows.push('… '+n);show();
+    try{await f();rows[rows.length-1]='✅ '+n;}catch(e){if(e.status===404||e.status===400){rows[rows.length-1]='✅ '+n;show();continue;}rows[rows.length-1]='❌ '+n+' <span class="mut">('+(e.status?'HTTP '+e.status:e.name==='AbortError'?'sem resposta':'bloqueado')+')</span>';}show();}
+}
 let found=[];
 $('tList').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;const f=found[+d.dataset.i];startTrack(f.a,f.route,csOf(f.a));};
 
@@ -412,12 +458,12 @@ async function searchFlight(raw){
   add(q);
   let err=null;
   for(const cs of cands){
-    try{const j=await adsb(()=> 'callsign/'+cs);const list=acList(j);
+    try{const {list}=await query('cs',cs);
       if(list.length){const a=list.sort((x,y)=>(x.seen_pos||0)-(y.seen_pos||0))[0];startTrack(a,route,q);return;}}
     catch(e){err=e;}
   }
   if(err&&!navigator.onLine)tMsg('<p class="warn">Sem internet.</p>');
-  else if(err&&cands.length&&err.name!=='AbortError'&&!err.status)tMsg('<p class="warn">Não consegui ligar aos serviços de dados de voo. Verifica a internet e tenta outra vez.</p>');
+  else if(err&&cands.length&&err.name!=='AbortError'&&!err.status)tMsg('<p class="warn">Não consegui ligar a nenhum serviço de dados de voo.</p><p class="mut">Se a internet está a funcionar, os serviços estão a bloquear pedidos vindos do browser. Abre <b>⚙ Ligação</b> em baixo e usa o teu servidor Cloudflare.</p>');
   else tMsg(`<p>Não encontrei <b>${esc(q)}</b> no ar neste momento${cands.length>1?` (procurei: ${cands.map(esc).join(', ')})`:''}.</p>
     <p class="mut">Ainda não descolou, já aterrou, ou a companhia usa um indicativo diferente do número do voo (acontece com a Ryanair, por exemplo). Experimenta o separador <b>Rota</b>.</p>`);
 }
@@ -431,8 +477,8 @@ async function searchRoute(oq,dq){
   const pts=gc(o.lat,o.lon,d.lat,d.lon,n),seen=new Map();
   for(let i=0;i<pts.length;i++){
     tMsg(`A varrer a rota <b>${o.iata} → ${d.iata}</b>… ${i+1}/${pts.length}`);
-    try{const j=await adsb(p=>p.pt(pts[i][0].toFixed(3),pts[i][1].toFixed(3),250));
-      for(const a of acList(j))if(csOf(a)&&a.alt_baro!=='ground')seen.set(a.hex,a);}catch(e){}
+    try{const {list}=await query('pt',pts[i][0],pts[i][1],250);
+      for(const a of list)if(csOf(a)&&a.alt_baro!=='ground')seen.set(a.hex,a);}catch(e){}
     await sleep(400);
   }
   if(!seen.size){tMsg('<p class="warn">Não recebi dados de aviões nesta zona. Pode ser falta de internet ou de cobertura.</p>');return;}
@@ -468,7 +514,7 @@ function startTrack(a,route,label){
   if(view.s<5000)view.s=5000;clampView();
   setStatus('ok','A seguir '+trk.cs);
   if(!route)lookupRoute();
-  clearInterval(trkTimer);trkTimer=setInterval(pollTrack,15000);
+  clearInterval(trkTimer);trkTimer=setInterval(pollTrack,20000);
   render();dirty=true;
 }
 async function lookupRoute(){
@@ -479,11 +525,11 @@ async function pollTrack(){
   if(!trk||document.hidden)return;
   const ago=()=>fmtDur((Date.now()-trk.t)/1000);
   if(!navigator.onLine){setStatus('wait','Sem internet — última posição de há '+ago());render();return;}
-  try{const j=await adsb(()=> 'hex/'+trk.hex);const a=acList(j)[0];
+  try{const j=await query('hex',trk.hex,trk.ac.lat,trk.ac.lon);const a=j.list[0];
     if(a){trk.ac=a;trk.t=Date.now()-(a.seen_pos||0)*1000;const l=trk.trail[trk.trail.length-1];
       if(!l||l[0]!==a.lat||l[1]!==a.lon)trk.trail.push([a.lat,a.lon]);
       if(follow)center();
-      setStatus('ok',`A seguir ${trk.cs} · ${j._src} · ${new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`);}
+      setStatus('ok',`A seguir ${trk.cs} · ${j.src} · ${new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`);}
     else setStatus('wait',`${trk.cs} sem sinal há ${ago()} (sobre o oceano, fora de cobertura ou já aterrou)`);
   }catch(e){setStatus('bad','Erro a obter dados ('+(e.status===429?'limite de pedidos, aguarda':e.message)+')');}
   render();dirty=true;
@@ -512,7 +558,7 @@ function renderTrack(){
   $('vAcc').textContent=fmtAge((Date.now()-trk.t)/1000);
   trkCountry=countryAt(a.lat,a.lon);
   const title=esc(trk.cs)+(r?` &nbsp;<span style="color:#4fd8ff">${esc(r.o.iata||'')} → ${esc(r.d.iata||'')}</span>`:'');
-  const sub=[a.r,a.t,trkCountry?'sobre '+trkCountry.name:'sobre o mar'].filter(Boolean).map(esc).join(' · ');
+  const sub=[a.r||(a._country?'registo: '+a._country:''),a.t,trkCountry?'sobre '+trkCountry.name:'sobre o mar'].filter(Boolean).map(esc).join(' · ');
   $('where').innerHTML=`📡 ${title}<small>${sub}</small>`;
   const dr=$('destrow');
   if(r){const dd=hav(a.lat,a.lon,r.d.lat,r.d.lon),km=dd/1000;let eta='';
