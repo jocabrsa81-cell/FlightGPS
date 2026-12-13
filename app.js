@@ -85,11 +85,14 @@ function loadWorld(t){
       let px=null;ll.forEach((q,i)=>{let x=mx(q[0]);const y=my(q[1]);if(px!=null){while(x-px>0.5)x-=1;while(x-px<-0.5)x+=1;}px=x;f[2*i]=x;f[2*i+1]=y;
         if(x<c.bb[0])c.bb[0]=x;if(y<c.bb[1])c.bb[1]=y;if(x>c.bb[2])c.bb[2]=x;if(y>c.bb[3])c.bb[3]=y;});
       c.rings.push(f);
+      let bx0=9,by0=9,bx1=-9,by1=-9;for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y;}
+      const ar=(bx1-bx0)*(by1-by0);if(!c.lb||ar>c.lb[4])c.lb=[bx0,by0,bx1,by1,ar];
     }
     countries.push(c);
   }
   dirty=true; if(fix){updateCountry();render();}
 }
+fetch('cities.json').then(r=>r.json()).then(a=>{for(const c of a)CITIES.push(c);dirty=true;if(fix||trk)render();}).catch(()=>{});
 fetch('world.json').then(r=>r.json()).then(loadWorld).catch(e=>{$('status').textContent='Erro a carregar o mapa — abre a app uma vez com internet.';});
 
 function pip(c,x,y){
@@ -135,8 +138,8 @@ function draw(){
   ctx.strokeStyle='rgba(200,220,240,.45)';ctx.lineWidth=view.s>20000?1.2:0.7;ctx.stroke();
   // nomes de países
   if(view.s>2500){ctx.font='600 11px system-ui,sans-serif';ctx.fillStyle='rgba(190,210,230,.55)';ctx.textAlign='center';
-    for(const k of offs)for(const c of countries){const w=(c.bb[2]-c.bb[0])*view.s;if(w<90||w>W*3)continue;
-      const x=sxp((c.bb[0]+c.bb[2])/2,k),y=syp((c.bb[1]+c.bb[3])/2);if(x>0&&x<W&&y>0&&y<H)ctx.fillText(c.name.toUpperCase(),x,y);}}
+    for(const k of offs)for(const c of countries){if(!c.lb)continue;const w=(c.lb[2]-c.lb[0])*view.s;if(w<70||w>W*3)continue;
+      const x=sxp((c.lb[0]+c.lb[2])/2,k),y=syp((c.lb[1]+c.lb[3])/2);if(x>0&&x<W&&y>0&&y<H)ctx.fillText(c.name.toUpperCase(),x,y);}}
   // rota até destino
   if(dest){const from=fix?[fix.lat,fix.lon]:null;
     if(from){const pts=gc(from[0],from[1],dest.lat,dest.lon,128);polyline(pts,offs,'rgba(255,176,32,.85)',2,[8,6]);}
@@ -161,13 +164,14 @@ function polyline(pts,offs,col,w,dash){
   ctx.setLineDash([]);
 }
 function drawCities(offs){
-  const maxRank=view.s<2500?0:view.s<7000?1:view.s<20000?2:3; if(!maxRank)return;
+  const maxRank=view.s<2500?0:view.s<6000?1:view.s<16000?2:view.s<32000?3:4; if(!maxRank)return;
   ctx.font='12px system-ui,sans-serif';ctx.textAlign='left';const boxes=[];
   for(let r=1;r<=maxRank;r++)for(const c of CITIES){if(c[3]!==r)continue;
+    if(r>=3){const y0=syp(my(c[1]));if(y0<-20||y0>H+20)continue;}
     for(const k of offs){const x=sxp(mx(c[2]),k),y=syp(my(c[1]));if(x<-50||x>W+50||y<-20||y>H+20)continue;
       const tw=ctx.measureText(c[0]).width,b=[x-4,y-9,x+tw+10,y+7];
       if(boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1]))continue;boxes.push(b);
-      ctx.fillStyle=r===1?'#fff':'#cfe0f2';ctx.beginPath();ctx.arc(x,y,r===1?3.2:2.4,0,7);ctx.fill();
+      ctx.font=r>=4?'11px system-ui,sans-serif':'12px system-ui,sans-serif';ctx.fillStyle=r===1?'#fff':r>=4?'#aac0d6':'#cfe0f2';ctx.beginPath();ctx.arc(x,y,r===1?3.2:r>=4?1.8:2.4,0,7);ctx.fill();
       ctx.lineWidth=3;ctx.strokeStyle='rgba(8,24,43,.85)';ctx.strokeText(c[0],x+6,y+4);ctx.fillText(c[0],x+6,y+4);}}
 }
 function drawPlane(x,y,h,col,acc,lat,sc=1){
@@ -334,13 +338,14 @@ const PROV=[
   {n:'airplanes.live',b:'https://api.airplanes.live/v2/',pt:(a,o,r)=>`point/${a}/${o}/${r}`},
   {n:'adsb.lol',b:'https://api.adsb.lol/v2/',pt:(a,o,r)=>`point/${a}/${o}/${r}`}
 ];
-let provIx=0;
+let provIx=0;const dead=new Map();const isDead=n=>dead.has(n)&&Date.now()-dead.get(n)<900000;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const proxyUrl=()=>store.get('proxy','');
 async function getJSON(url,opt={},direct=false){
-  const p=proxyUrl(),u=(p&&!direct)?p.replace(/\/?$/,'/')+'?url='+encodeURIComponent(url):url;
+  const p=proxyUrl(),viaP=p&&!direct,u=viaP?p.replace(/\/?$/,'/')+'?url='+encodeURIComponent(url):url;
+  if(viaP&&opt.method==='POST')opt={...opt,headers:{'Content-Type':'text/plain'}};
   const ac=new AbortController(),t=setTimeout(()=>ac.abort(),15000);
-  try{const r=await fetch(u,{...opt,signal:ac.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e;}return await r.json();}
+  try{const r=await fetch(u,{...opt,signal:ac.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;try{e.detail=(await r.text()).slice(0,120);}catch(_){}throw e;}return await r.json();}
   finally{clearTimeout(t);}
 }
 // OpenSky: aceita pedidos diretos do browser; o mundo inteiro numa só chamada (guardado 20 s)
@@ -350,7 +355,7 @@ function oskConv(st,time){return {hex:st[0],flight:st[1]||'',lat:st[6],lon:st[5]
   alt_geom:st[13]!=null?st[13]*3.28084:null,gs:st[9]!=null?st[9]*1.94384:null,track:st[10],seen_pos:st[3]?Math.max(0,time-st[3]):0,r:'',t:'',_country:st[2]};}
 async function oskAll(){
   if(oskCache&&Date.now()-oskCache.at<20000)return oskCache.list;
-  const j=await getJSON(OSK,{},!proxyUrl());const time=j.time||Date.now()/1000;
+  const j=await getJSON(OSK,{},true);const time=j.time||Date.now()/1000;
   const list=(j.states||[]).map(st=>oskConv(st,time)).filter(a=>a.lat!=null&&a.lon!=null);
   oskCache={at:Date.now(),list};return list;
 }
@@ -359,7 +364,7 @@ async function opensky(op,a,b,c){
   if(op==='pt')return (await oskAll()).filter(x=>hav(a,b,x.lat,x.lon)<=c*1852);
   if(op==='hex'){let url=OSK+'?icao24='+encodeURIComponent(a);
     if(b!=null){const d=2.5,e=d/Math.max(.2,Math.cos(b*D2R));url+=`&lamin=${(b-d).toFixed(2)}&lamax=${(b+d).toFixed(2)}&lomin=${(c-e).toFixed(2)}&lomax=${(c+e).toFixed(2)}`;}
-    const j=await getJSON(url,{},!proxyUrl());const time=j.time||Date.now()/1000;
+    const j=await getJSON(url,{},true);const time=j.time||Date.now()/1000;
     return (j.states||[]).map(st=>oskConv(st,time)).filter(x=>x.lat!=null);}
 }
 // op: 'cs' (indicativo), 'hex' (hex, lat, lon), 'pt' (lat, lon, raio NM)
@@ -368,13 +373,14 @@ async function query(op,a,b,c){
   const order=proxyUrl()?[...rot,'osk']:['osk',...rot];
   let last=null,emptyFrom=null;
   for(const s of order){
+    const nm=s==='osk'?'OpenSky':s.n;if(isDead(nm))continue;
     try{let list,src;
       if(s==='osk'){list=await opensky(op,a,b,c);src='OpenSky';}
       else{const path=op==='cs'?'callsign/'+a:op==='hex'?'hex/'+a:s.pt(a.toFixed(3),b.toFixed(3),c);
         const j=await getJSON(s.b+path);list=acList(j);src=s.n;provIx=(PROV.indexOf(s)+1)%PROV.length;}
       if(list.length)return {list,src};
       if(!emptyFrom)emptyFrom=src;
-    }catch(e){last=e;}
+    }catch(e){last=e;if(e.status===403||e.status===401||(s==='osk'&&!e.status))dead.set(nm,Date.now());}
   }
   if(emptyFrom)return {list:[],src:emptyFrom};
   throw last||new Error('sem resposta');
@@ -433,14 +439,15 @@ $('pxSave').onclick=()=>{let v=$('pxUrl').value.trim();if(v&&!/^https:\/\//.test
 $('pxTest').onclick=()=>testConn();
 async function testConn(){
   const out=$('pxOut'),rows=[];const show=()=>out.innerHTML=rows.join('<br>');
+  dead.clear();
   const tests=[
-    ['OpenSky',()=>getJSON(OSK+'?lamin=49&lomin=5&lamax=50.5&lomax=7',{},!proxyUrl())],
+    ['OpenSky (direto)',()=>getJSON(OSK+'?lamin=49&lomin=5&lamax=50.5&lomax=7',{},true)],
     ...PROV.map(p=>[p.n,()=>getJSON(p.b+'hex/4d0001')]),
     ['Rotas (adsbdb)',()=>getJSON('https://api.adsbdb.com/v0/airline/TAP')],
     ['Rotas (adsb.lol)',()=>getJSON('https://api.adsb.lol/api/0/routeset',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"planes":[]}'})]];
   rows.push(proxyUrl()?'Via servidor: '+esc(proxyUrl()):'Ligação direta (sem servidor)');show();
   for(const [n,f] of tests){rows.push('… '+n);show();
-    try{await f();rows[rows.length-1]='✅ '+n;}catch(e){if(e.status===404||e.status===400){rows[rows.length-1]='✅ '+n;show();continue;}rows[rows.length-1]='❌ '+n+' <span class="mut">('+(e.status?'HTTP '+e.status:e.name==='AbortError'?'sem resposta':'bloqueado')+')</span>';}show();}
+    try{await f();rows[rows.length-1]='✅ '+n;}catch(e){if(e.status===404||e.status===400){rows[rows.length-1]='✅ '+n;show();continue;}rows[rows.length-1]='❌ '+n+' <span class="mut">('+(e.status?'HTTP '+e.status+(e.detail?': '+esc(e.detail):''):e.name==='AbortError'?'sem resposta':'bloqueado')+')</span>';}show();}
 }
 let found=[];
 $('tList').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;const f=found[+d.dataset.i];startTrack(f.a,f.route,csOf(f.a));};
